@@ -1,10 +1,21 @@
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
 from ketab_ocr import KetabOCR
-from ketab_ocr.ocr import LINE_HEIGHT, line_crops, normalize_contrast, preprocess, trim_margins
+from ketab_ocr.ocr import (
+    LINE_HEIGHT,
+    PAPER_KERNEL,
+    _close_and_blur,
+    _paper,
+    _paper_kernel,
+    line_crops,
+    normalize_contrast,
+    preprocess,
+    trim_margins,
+)
 from ketab_ocr.raised import MARKER
 
 DATA = Path(__file__).parent / "data"
@@ -135,3 +146,33 @@ def test_raised_number(ocr):
     assert [found.text[a:b] for a, b in found.raised] == ["۱"]
     assert ocr.read(DATA / "line_raised.png") == text
     assert ocr.read(DATA / "line_raised.png", mark_raised=True) == text.replace("۱", "^۱")
+
+
+def _uneven_page(height: int, width: int) -> np.ndarray:
+    """Paper lit from one side, with grain and rows of dark strokes."""
+    rng = np.random.default_rng(0)
+    light = np.linspace(150, 245, width)[None, :] + 10 * np.sin(np.arange(height) / 40)[:, None]
+    page = light + rng.normal(0, 4, (height, width))
+    for top in range(20, height - 20, 36):
+        for left in range(10, width - 30, 23):
+            page[top : top + 14, left : left + 3] -= 110
+            page[top + 10 : top + 13, left : left + 16] -= 110
+    return np.clip(page, 0, 255).astype(np.uint8)
+
+
+def test_paper_of_small_images_is_the_full_size_closing():
+    gray = _uneven_page(3 * PAPER_KERNEL, 500)
+    assert _paper_kernel(gray) == PAPER_KERNEL
+    assert np.array_equal(_paper(gray), _close_and_blur(gray, PAPER_KERNEL))
+
+
+def test_paper_of_large_images_is_close_to_the_full_size_closing():
+    gray = _uneven_page(720, 1300)
+    k = _paper_kernel(gray)
+    assert k > PAPER_KERNEL
+    approx, exact = _paper(gray).astype(int), _close_and_blur(gray, k).astype(int)
+    assert approx.shape == gray.shape
+    error = np.abs(approx - exact)
+    assert error.mean() < 1 and np.percentile(error, 99) <= 4
+    exact_flat = cv2.divide(gray, exact.astype(np.uint8), scale=255)
+    assert np.abs(cv2.divide(gray, approx.astype(np.uint8), scale=255).astype(int) - exact_flat).mean() < 1

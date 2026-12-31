@@ -30,6 +30,7 @@ BATCH_PIXELS = 64 * 1024
 PAD_RIGHT = 16  # blank columns after each line, as the model saw in training
 FLATTEN = os.environ.get("KETAB_FLATTEN", "1") == "1"
 UNEVEN = float(os.environ.get("KETAB_UNEVEN", 40))  # paper brightness range that counts as uneven lighting
+PAPER_KERNEL = int(os.environ.get("KETAB_PAPER_KERNEL", 35))  # widest paper closing done at full size
 # ink is darker than this point between the darkest ink and the paper
 INK_LEVEL = float(os.environ.get("KETAB_INK_LEVEL", 0.5))
 GROW = float(os.environ.get("KETAB_GROW", 0.3))  # how far (in line heights) stroke edges may widen the box
@@ -251,8 +252,28 @@ def to_gray(image: ImageLike) -> np.ndarray:
 
 
 def _paper(gray: np.ndarray) -> np.ndarray:
-    """The paper without the text: a wide closing (text strokes are thinner than a third of the image) and a blur."""
-    k = max(3, (min(gray.shape) // 3) | 1)
+    """The paper without the text: a wide closing (text strokes are thinner than a third of the image) and a blur.
+
+    The closing costs about the kernel's width per pixel, so on large images (a page, a big block) it runs on a
+    copy shrunk until the kernel is PAPER_KERNEL wide, keeping the brightest pixel of each block as the closing
+    would, and the smooth result is scaled back up."""
+    k = _paper_kernel(gray)
+    if k <= PAPER_KERNEL:
+        return _close_and_blur(gray, k)
+    h, w = gray.shape
+    f = k / PAPER_KERNEL
+    block = max(1, round(f))
+    brightest = cv2.dilate(gray, np.ones((block, block), np.uint8))
+    small = cv2.resize(brightest, (max(1, round(w / f)), max(1, round(h / f))), interpolation=cv2.INTER_NEAREST)
+    paper = _close_and_blur(small, min(PAPER_KERNEL, _paper_kernel(small)))
+    return cv2.resize(paper, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def _paper_kernel(gray: np.ndarray) -> int:
+    return max(3, (min(gray.shape) // 3) | 1)
+
+
+def _close_and_blur(gray: np.ndarray, k: int) -> np.ndarray:
     paper = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     return cv2.blur(paper, (k, k))
 
