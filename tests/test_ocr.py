@@ -4,7 +4,16 @@ import numpy as np
 import pytest
 
 from ketab_ocr import KetabOCR
-from ketab_ocr.ocr import LINE_HEIGHT, line_crops, normalize_contrast, preprocess, trim_margins
+from ketab_ocr.ocr import (
+    LINE_HEIGHT,
+    _normalize,
+    line_crops,
+    normalize_contrast,
+    percentiles,
+    preprocess,
+    to_gray,
+    trim_margins,
+)
 from ketab_ocr.raised import MARKER
 
 DATA = Path(__file__).parent / "data"
@@ -135,3 +144,26 @@ def test_raised_number(ocr):
     assert [found.text[a:b] for a, b in found.raised] == ["۱"]
     assert ocr.read(DATA / "line_raised.png") == text
     assert ocr.read(DATA / "line_raised.png", mark_raised=True) == text.replace("۱", "^۱")
+
+
+def test_percentiles_match_numpy_exactly():
+    rng = np.random.default_rng(0)
+    images = [
+        rng.integers(0, 256, (37, 211), dtype=np.uint8),
+        np.clip(rng.normal(230, 20, (48, 300)), 0, 255).astype(np.uint8),
+        np.full((5, 7), 200, np.uint8),
+        rng.integers(0, 256, (1, 1), dtype=np.uint8),
+        rng.integers(0, 256, (60, 90), dtype=np.uint8)[::2, 1::3],  # not contiguous
+    ]
+    for image in images:
+        for qs in [(1, 99), (5, 95), (99,), (0, 100), (50,), (99.5, 3)]:
+            assert percentiles(image, qs) == [float(v) for v in np.percentile(image, qs)]
+    floats = rng.random((10, 10))
+    assert percentiles(floats, (1, 99)) == [float(v) for v in np.percentile(floats, (1, 99))]
+
+
+def test_both_contrast_modes_at_once_match_one_at_a_time():
+    for image in [to_gray(DATA / "line.png"), 255 - to_gray(DATA / "line.png"), page_with_lines(3)]:
+        full, gentle = _normalize(image, (False, True))
+        assert np.array_equal(full, normalize_contrast(image))
+        assert np.array_equal(gentle, normalize_contrast(image, gentle=True))

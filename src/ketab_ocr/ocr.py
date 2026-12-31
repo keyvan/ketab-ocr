@@ -257,16 +257,31 @@ def _paper(gray: np.ndarray) -> np.ndarray:
     return cv2.blur(paper, (k, k))
 
 
-def _stretch(gray: np.ndarray) -> np.ndarray:
-    lo, hi = (float(v) for v in np.percentile(gray, (1, 99)))
+def percentiles(gray: np.ndarray, qs: tuple[float, ...]) -> list[float]:
+    """``np.percentile(gray, qs)`` exactly (its default linear method), but for 8-bit images from a 256-bin histogram
+    instead of a partial sort: several times faster, and one pass serves every percentile."""
+    if gray.dtype != np.uint8 or gray.size == 0:
+        return [float(v) for v in np.percentile(gray, qs)]
+    counts = np.bincount(gray.ravel(), minlength=256).cumsum()
+    n = int(counts[-1])
+    out = []
+    for q in qs:
+        at = (n - 1) * (q / 100)  # as numpy: virtual index (n - 1) * q, then a value between its two neighbours
+        below = min(max(int(np.floor(at)), 0), n - 1)
+        above = min(below + 1, n - 1)
+        a = int(np.searchsorted(counts, below, side="right"))  # the value at sorted position `below`
+        b = int(np.searchsorted(counts, above, side="right"))
+        t = at - below if 0 <= at < n - 1 else 0.0
+        diff = float(b - a)
+        out.append(b - diff * (1 - t) if t >= 0.5 else a + diff * t)
+    return out
+
+
+def _stretch(gray: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    """``lo``, ``hi``: the 1st and 99th percentiles of ``gray``."""
     if hi - lo < 25:
         return gray
     return np.clip((gray.astype(np.float32) - lo) * (255.0 / (hi - lo)), 0, 255).astype(np.uint8)
-
-
-def _is_dark(gray: np.ndarray) -> bool:
-    lo, hi = (float(v) for v in np.percentile(gray, (1, 99)))
-    return hi - lo >= 25 and (gray > (lo + hi) / 2).mean() < 0.5  # mostly dark: light text on a dark background
 
 
 def normalize_contrast(gray: np.ndarray, gentle: bool = False) -> np.ndarray:
@@ -274,20 +289,35 @@ def normalize_contrast(gray: np.ndarray, gentle: bool = False) -> np.ndarray:
     stretched. `gentle` (the image the model reads) evens out and stretches only when the paper is uneven or the
     print faint, since the model was trained on paper with its texture and noise at their natural contrast;
     otherwise (the image used to find the lines) always does both."""
+    return _normalize(gray, (gentle,))[0]
+
+
+def _normalize(gray: np.ndarray, modes: tuple[bool, ...]) -> list[np.ndarray]:
+    """`normalize_contrast` for each `gentle` value in `modes`, doing the work they share (the paper estimate above
+    all) once."""
     if min(gray.shape) < 4:
-        return gray
-    if _is_dark(gray):
+        return [gray for _ in modes]
+    lo, hi = percentiles(gray, (1, 99))
+    if hi - lo >= 25 and (gray > (lo + hi) / 2).mean() < 0.5:  # mostly dark: light text on a dark background
         gray = 255 - gray
+    flat, uneven = None, False
     if min(gray.shape) >= 8:
         paper = _paper(gray)
-        p_lo, p_hi = (float(v) for v in np.percentile(paper, (5, 95)))
-        if FLATTEN and (not gentle or p_hi - p_lo > UNEVEN):
-            flat = gray.astype(np.float32) / np.maximum(paper.astype(np.float32), 1) * 255
-            gray = np.clip(flat, 0, 255).astype(np.uint8)
-    lo, hi = (float(v) for v in np.percentile(gray, (1, 99)))
-    if not gentle or hi - lo < FAINT:
-        gray = _stretch(gray)
-    return gray
+        p_lo, p_hi = percentiles(paper, (5, 95))
+        uneven = p_hi - p_lo > UNEVEN
+        if FLATTEN and (not all(modes) or uneven):
+            flat = np.clip(gray.astype(np.float32) / np.maximum(paper.astype(np.float32), 1) * 255, 0, 255)
+            flat = flat.astype(np.uint8)
+    done: dict[tuple[int, bool], np.ndarray] = {}
+    out = []
+    for gentle in modes:
+        g = flat if flat is not None and (not gentle or uneven) else gray
+        key = (id(g), gentle)
+        if key not in done:
+            lo, hi = percentiles(g, (1, 99))
+            done[key] = _stretch(g, lo, hi) if not gentle or hi - lo < FAINT else g
+        out.append(done[key])
+    return out
 
 
 def _joined(mask: np.ndarray, seeds: np.ndarray) -> np.ndarray:
@@ -308,7 +338,7 @@ def text_ink(g: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(core of the strokes, strokes with their edges and light marks) of an image from :func:`normalize_contrast`."""
     blurred = cv2.medianBlur(g, 3)
     otsu, _ = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-    lo, hi = float(blurred.min()), float(np.percentile(blurred, 99))  # the darkest ink, even when it is a tiny part
+    lo, hi = float(blurred.min()), percentiles(blurred, (99,))[0]  # the darkest ink, even when it is a tiny part
     strict, loose = min(otsu, lo + INK_LEVEL * (hi - lo)), min(otsu, lo + 0.8 * (hi - lo))
     ink = blurred <= strict  # the core of the strokes; a patterned background is not ink
     if THIN:  # the blur also removes strokes one pixel wide: take back those joined to a stroke it kept
@@ -398,7 +428,7 @@ def line_crops(
 
     ``finder`` (image -> line boxes): lines whose ink touches leave no blank row between them; when the finder sees
     more lines than the blank rows show (and its boxes hold most of the ink), its lines are used."""
-    g, read = normalize_contrast(gray), normalize_contrast(gray, gentle=True)
+    g, read = _normalize(gray, (False, True))
     if min(g.shape) < 4 or int(g.max()) - int(g.min()) < 25:
         return [read]
     ink, soft = text_ink(g)
