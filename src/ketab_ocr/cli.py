@@ -3,6 +3,7 @@
 ketab-ocr book.pdf -o out/            whole book -> out/book.epub, book.docx (Word), book.md, book.html,
                                       searchable.pdf
 ketab-ocr book.pdf --pages 1-20       some pages only
+ketab-ocr book.pdf --device gpu       models on the GPU (pip install "ketab-ocr[gpu]")
 ketab-ocr line1.png line2.png         single text lines -> text (as in 1.x)
 """
 
@@ -14,6 +15,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from ._onnx import DEVICES
 from .ocr import DEFAULT_VERSION, KetabOCR
 
 LINE_HELP = "images of single text lines are read as lines; PDFs (or --page images) are converted as books"
@@ -45,16 +47,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-english", action="store_true", help="books: do not use the second reader for English lines"
     )
+    parser.add_argument(
+        "--device",
+        choices=DEVICES,
+        help="where the models run: cpu, or gpu (needs ketab-ocr[gpu]) (default: KETAB_DEVICE, else cpu)",
+    )
+    parser.add_argument(
+        "--threads", type=int, help="CPU threads per model (default: one per core; 1 when running several at once)"
+    )
     parser.add_argument("-V", action="version", version=f"ketab-ocr {__version__}")
     args = parser.parse_args(argv)
 
     is_book = args.page or any(Path(p).suffix.lower() == ".pdf" for p in args.inputs)
     if is_book:
         return _book(args)
-    if args.model:
-        ocr = KetabOCR(args.model, spelling=args.spelling)
-    else:
-        ocr = KetabOCR.from_hub(args.version, revision=args.revision, spelling=args.spelling)
+    options = dict(spelling=args.spelling, threads=args.threads, device=args.device)
+    ocr = (
+        KetabOCR(args.model, **options)
+        if args.model
+        else KetabOCR.from_hub(args.version, revision=args.revision, **options)
+    )
     texts = ocr.read_many(args.inputs, crop=not args.no_crop, mark_raised=args.mark_raised)
     for path, text in zip(args.inputs, texts):
         print(text if len(args.inputs) == 1 else f"{path}\t{text}")
@@ -70,7 +82,12 @@ def _book(args: argparse.Namespace) -> int:
     out = args.out or first.with_suffix("")
     pages = parse_page_range(args.pages) if args.pages else None
     models = load_models(
-        version=args.version, english=not args.no_english, revision=args.revision, spelling=args.spelling
+        version=args.version,
+        english=not args.no_english,
+        revision=args.revision,
+        spelling=args.spelling,
+        threads=args.threads,
+        device=args.device,
     )
 
     def progress(k: int, page) -> None:

@@ -32,6 +32,7 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest"]
 dev = ["pytest", "ruff"]
+gpu = ["onnxruntime>=1.24.4", "onnxruntime-ep-webgpu"]
 
 [project.scripts]
 ketab-ocr = "ketab_ocr.cli:main"

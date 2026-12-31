@@ -53,10 +53,12 @@ def load_models(
     threads: int | None = None,
     revision: str | None = None,
     spelling: bool = False,
+    device: str | None = None,
 ) -> Models:
     """Models from the Hugging Face Hub (downloaded once, then cached), or from ``model_dir`` laid out as on the Hub.
     ``revision``: the Hub tag, branch or commit (default: the files this release was tested with; see
-    :func:`~ketab_ocr.ocr.hub_download`). ``spelling``: see :class:`~ketab_ocr.ocr.KetabOCR`."""
+    :func:`~ketab_ocr.ocr.hub_download`). ``spelling``, ``threads`` and ``device``: as for
+    :class:`~ketab_ocr.ocr.KetabOCR`."""
 
     def path(name: str) -> str:
         if model_dir is not None:
@@ -66,12 +68,12 @@ def load_models(
     if model_dir is None:
         hub_config(repo_id, revision)
     return Models(
-        reader=KetabOCR(path(f"models/{version}.onnx"), threads=threads, spelling=spelling),
-        lines=TextLineDetector(path(BOOK_MODELS["lines"]), threads=threads),
-        layout=LayoutDetector(path(BOOK_MODELS["layout"]), threads=threads),
-        couplets=CoupletModel(path(BOOK_MODELS["couplets"]), threads=threads),
-        english=EnglishReader(path(BOOK_MODELS["english"]), threads=threads) if english else None,
-        tables=_optional(lambda: TableModel(path(BOOK_MODELS["tables"]), threads=threads)),
+        reader=KetabOCR(path(f"models/{version}.onnx"), threads=threads, spelling=spelling, device=device),
+        lines=TextLineDetector(path(BOOK_MODELS["lines"]), threads=threads, device=device),
+        layout=LayoutDetector(path(BOOK_MODELS["layout"]), threads=threads, device=device),
+        couplets=CoupletModel(path(BOOK_MODELS["couplets"]), threads=threads, device=device),
+        english=EnglishReader(path(BOOK_MODELS["english"]), threads=threads, device=device) if english else None,
+        tables=_optional(lambda: TableModel(path(BOOK_MODELS["tables"]), threads=threads, device=device)),
     )
 
 

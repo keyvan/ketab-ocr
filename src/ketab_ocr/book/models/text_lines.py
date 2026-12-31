@@ -39,8 +39,14 @@ class DBSettings:
 class TextLineDetector:
     """Finds every text line on a page and returns its axis-aligned box in page pixels."""
 
-    def __init__(self, model_path: str | Path, settings: DBSettings = DBSettings(), threads: int | None = None):
-        self.session = session(model_path, threads)
+    def __init__(
+        self,
+        model_path: str | Path,
+        settings: DBSettings = DBSettings(),
+        threads: int | None = None,
+        device: str | None = None,
+    ):
+        self.session = session(model_path, threads, device)
         self.input_name = self.session.get_inputs()[0].name
         self.settings = settings
 

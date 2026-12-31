@@ -73,6 +73,92 @@ real footnote in Word, `[^1]` in Markdown. A number without a matching note stay
 The models come from this release's Hub tag, so a release always reads with the files it was tested
 with; `revision="main"` (`--revision main`) takes the newest. [MODELS.md](MODELS.md) says when a model file may change.
 
+## GPU and many files
+
+The models run on the CPU by default. To run them on the GPU:
+
+```bash
+pip install "ketab-ocr[gpu]"
+ketab-ocr book.pdf --device gpu
+```
+
+```python
+ocr = KetabOCR.from_hub(device="gpu")
+models = load_models(device="gpu")  # from ketab_ocr.book; pass to convert(..., models=models)
+```
+
+`KETAB_DEVICE=gpu` makes the GPU the default when no device is given. The GPU is reached through WebGPU: Metal on
+macOS 14 or later, Direct3D 12 on Windows, Vulkan on Linux. It has been tested on Apple Silicon and on an NVIDIA
+DGX Spark (Linux); Windows is untested. The text is the same as on the CPU on 38,549 test lines and on 287 of 288
+scanned pages; the exception is two characters on a line the model misreads anyway. The few small operations the GPU
+has no kernel for still run on the CPU. Apple's Neural Engine is not used: it runs only float16 models, and these are
+float32.
+
+`threads` (`--threads`) sets the CPU threads per model. By default ONNX Runtime uses one per core, which is fastest
+for a single process. Idle threads sleep rather than spin (busy-wait) for work, which saves CPU time and was also
+faster in our tests; `KETAB_SPIN=1` brings back ONNX Runtime's spinning, which may shave latency when one request has
+cores to itself. To convert many files, run several processes with `threads=1` each:
+
+```python
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+
+def start():
+    global models
+    from ketab_ocr.book import load_models
+
+    models = load_models(device="gpu", threads=1)
+
+
+def one(pdf):
+    from ketab_ocr.book import convert
+
+    return convert(pdf, Path("out") / Path(pdf).stem, models=models).epub
+
+
+if __name__ == "__main__":
+    with ProcessPoolExecutor(4, initializer=start) as pool:
+        for epub in pool.map(one, sorted(Path("pdfs").glob("*.pdf"))):
+            print(epub)
+```
+
+Measured with 1.9.0 (reader `v11`). On an Apple M4 (10 CPU cores, 10 GPU cores), 96 scanned pages through the whole
+book pipeline:
+
+| | pages/s | CPU time per page | CPU cores busy |
+|---|---|---|---|
+| CPU, 1 process (default threads) | 0.90 | 5.6 s | 5.0 |
+| CPU, 6 processes × 1 thread | 1.40 | 5.6 s | 7.9 |
+| GPU, 1 process | 1.04 | 3.6 s | 3.7 |
+| GPU, 6 processes × 1 thread | 1.55 | 4.2 s | 6.5 |
+
+On a Mac Studio with an M3 Ultra (28 CPU cores, 60 GPU cores), 288 scanned pages:
+
+| | pages/s | CPU time per page | CPU cores busy |
+|---|---|---|---|
+| CPU, 1 process (default threads) | 1.32 | 7.0 s | 9.2 |
+| CPU, 28 processes × 1 thread | 3.94 | 6.9 s | 27.2 |
+| GPU, 1 process | 2.07 | 3.6 s | 7.4 |
+| GPU, 16 processes × 1 thread | 6.36 | 3.6 s | 23.2 |
+
+On an NVIDIA DGX Spark (GB10, 20 Arm CPU cores, Linux), the same 288 pages:
+
+| | pages/s | CPU time per page | CPU cores busy |
+|---|---|---|---|
+| CPU, 1 process (default threads) | 0.96 | 9.2 s | 8.8 |
+| CPU, 20 processes × 1 thread | 2.34 | 8.4 s | 19.7 |
+| GPU, 1 process | 1.77 | 4.4 s | 7.8 |
+| GPU, 8 processes × 1 thread | 3.09 | 5.3 s | 16.5 |
+
+Most of a page's CPU time goes to the text-region pass, which evens out the contrast of each text block with a
+paper estimate that runs on the CPU (OpenCV, on several threads, so even a one-thread process keeps 2–4 cores busy).
+The models are a small part of the page, so the GPU gains less on pages than on line images, and it is not kept fully
+busy: on the M3 Ultra it is 64–71% busy, waiting for the CPU. More GPU processes stop helping at about 6 on the M4 and
+the DGX Spark and 16 on the M3 Ultra, and adding CPU processes beside them doesn't help either, because both wait for
+the same CPU work. CPU speed depends on the chip: M4-class chips have a matrix unit (SME) that ONNX Runtime uses, so
+their CPU reads lines about twice as fast per core as M1–M3 chips do.
+
 ## Accuracy
 
 All scores are character error rates in %; lower is better. They are scored against the printed page, which is our

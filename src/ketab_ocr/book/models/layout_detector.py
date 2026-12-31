@@ -26,8 +26,10 @@ class Region:
 
 
 class LayoutDetector:
-    def __init__(self, model_path: str | Path, *, threshold: float = 0.3, threads: int | None = None):
-        self.session = session(model_path, threads)
+    def __init__(
+        self, model_path: str | Path, *, threshold: float = 0.3, threads: int | None = None, device: str | None = None
+    ):
+        self.session = session(model_path, threads, device)
         meta = self.session.get_modelmeta().custom_metadata_map
         self.labels: list[str] = json.loads(meta["labels"])
         self.size = int(meta.get("input_size", 640))

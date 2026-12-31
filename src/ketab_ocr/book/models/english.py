@@ -32,8 +32,8 @@ def looks_english(text: str) -> bool:
 
 
 class EnglishReader:
-    def __init__(self, model_path: str | Path, threads: int | None = None):
-        self.session = session(model_path, threads)
+    def __init__(self, model_path: str | Path, threads: int | None = None, device: str | None = None):
+        self.session = session(model_path, threads, device)
         self.input_name = self.session.get_inputs()[0].name
         meta = self.session.get_modelmeta().custom_metadata_map
         self.characters = ["", *json.loads(meta["characters"]), " "]  # CTC blank first, space last (PaddleOCR)

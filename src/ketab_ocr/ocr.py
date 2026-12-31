@@ -97,18 +97,22 @@ class KetabOCR:
         threads: int | None = None,
         lines: str | Path | None = None,
         spelling: bool = False,
+        device: str | None = None,
     ):
         """``lines``: the line finder (``book/lines.onnx``), used to tell apart lines that touch in an image of several
         lines; without it lines are told apart by the blank rows between them only.
         ``spelling=True``: Persian and Arabic passages in their own spelling. A reader of printed shapes writes ``ي``
         where a Persian book prints two dots under a final ye; this makes it ``ی``, for searching (older readers never
-        write ``ي``). Off by default: the text is as printed."""
-        self.session = session(model_path, threads)
+        write ``ي``). Off by default: the text is as printed. ``threads``: CPU threads per model (default: ONNX
+        Runtime's choice, one per core; use 1 when running several processes side by side). ``device``: "cpu" or
+        "gpu" (default: the ``KETAB_DEVICE`` environment variable, else "cpu"; "gpu" needs
+        ``pip install 'ketab-ocr[gpu]'``)."""
+        self.session = session(model_path, threads, device)
         self.finder = None
         if lines is not None:
             from .book.models.text_lines import TextLineDetector
 
-            self.finder = TextLineDetector(lines, threads=threads)
+            self.finder = TextLineDetector(lines, threads=threads, device=device)
         meta = self.session.get_modelmeta().custom_metadata_map
         self.alphabet = json.loads(meta["alphabet"])
         self.spelling = spelling and reads_shapes(self.alphabet)

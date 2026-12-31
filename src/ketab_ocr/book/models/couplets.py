@@ -49,8 +49,8 @@ N_PAIRWISE = 10
 
 
 class CoupletModel:
-    def __init__(self, model_path: str | Path, threads: int | None = None):
-        self.session = session(model_path, threads)
+    def __init__(self, model_path: str | Path, threads: int | None = None, device: str | None = None):
+        self.session = session(model_path, threads, device)
 
     def pairs(self, boxes, texts, width, height, regions: Sequence[Region], rules: Layout) -> list[tuple[int, int]]:
         """-> [(right half, left half)]"""

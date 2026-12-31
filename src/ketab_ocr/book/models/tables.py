@@ -48,8 +48,8 @@ class Table:
 
 
 class TableModel:
-    def __init__(self, model_path: str | Path, threads: int | None = None) -> None:
-        self.session = session(model_path, threads)
+    def __init__(self, model_path: str | Path, threads: int | None = None, device: str | None = None) -> None:
+        self.session = session(model_path, threads, device)
         chars = self.session.get_modelmeta().custom_metadata_map["character"].splitlines()
         if "<td></td>" not in chars:
             chars.append("<td></td>")
